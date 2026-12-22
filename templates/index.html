@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business Insights Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body{font-family:system-ui,sans-serif;background:#f4f6fa;color:#1f2937;max-width:1100px;margin:auto;padding:20px}
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin:16px 0}
+  .card{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 4px #0001;min-width:0}
+  .card b{display:block;font-size:1.5rem}
+  .box{position:relative;height:320px}
+</style>
+</head>
+<body>
+<h1>Business Insights Dashboard</h1>
+<form id="form" class="card">
+  <input type="file" name="file" accept=".csv" required>
+  <button>Upload CSV</button>
+  <span id="status">Showing demo data</span>
+</form>
+<p><a href="/static/sample.csv" download>Download a sample CSV to try</a></p>
+<div class="grid" id="cards"></div>
+<div class="card" style="margin-bottom:16px">
+  <h3>Insights</h3><ul id="findings"></ul>
+  <h3>Recommendations</h3><ul id="actions"></ul>
+</div>
+<div class="card"><h3>Monthly revenue</h3><div class="box"><canvas id="trend"></canvas></div></div>
+<div class="grid">
+  <div class="card"><h3>Top products</h3><div class="box"><canvas id="products"></canvas></div></div>
+  <div class="card"><h3>Top countries (excluding the leader)</h3><div class="box"><canvas id="countries"></canvas></div></div>
+</div>
+<div class="card" id="quality" hidden></div>
+
+<script>
+const charts = {};
+const money = n => "£" + Number(n).toLocaleString("en-GB", {maximumFractionDigits: 0});
+
+function draw(id, type, labels, data, horizontal) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), {
+    type,
+    data: {labels, datasets: [{label: "Revenue", data, backgroundColor: "#4f46e5", borderColor: "#4f46e5"}]},
+    options: {
+      maintainAspectRatio: false,
+      indexAxis: horizontal ? "y" : "x",
+      plugins: {legend: {display: false}},
+      scales: {[horizontal ? "x" : "y"]: {beginAtZero: true}}
+    }
+  });
+}
+
+function addCard(parent, title, value) {
+  const div = document.createElement("div");
+  div.className = "card";
+  const b = document.createElement("b");
+  b.textContent = value;
+  div.append(title, b);
+  parent.append(div);
+}
+
+function fillList(id, items) {
+  document.getElementById(id).replaceChildren(...items.map(text => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    return li;
+  }));
+}
+
+function show(k) {
+  const s = k.summary[0], rate = k.repeat_rate[0].repeat_rate_pct;
+  const cards = document.getElementById("cards");
+  cards.replaceChildren();
+  addCard(cards, "Total revenue", money(s.total_revenue));
+  addCard(cards, "Orders", s.orders.toLocaleString());
+  addCard(cards, "Average order value", money(s.avg_order_value));
+  addCard(cards, "Repeat customer rate", rate == null ? "N/A" : rate + "%");
+  if (k.churn) addCard(cards, "High churn-risk customers", k.churn.high_risk.toLocaleString());
+
+  fillList("findings", k.insights.findings);
+  fillList("actions", k.insights.recommendations);
+
+  const t = k.monthly_trend;
+  draw("trend", "line",
+    t.map((r, i) => i && i === t.length - 1 && r.growth_pct === null ? r.month + " (partial)" : r.month),
+    t.map(r => r.revenue));
+  draw("products", "bar", k.top_products.map(r => r.product), k.top_products.map(r => r.revenue), true);
+  const others = k.top_countries.slice(1);
+  draw("countries", "bar", others.map(r => r.country), others.map(r => r.revenue), true);
+}
+
+async function load(url, options) {
+  const status = document.getElementById("status");
+  status.textContent = "Loading...";
+  try {
+    const res = await fetch(url, options);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    show(data.kpis || data);
+    const q = document.getElementById("quality");
+    q.hidden = !data.quality_report;
+    if (data.quality_report)
+      q.textContent = "Data quality: " + Object.entries(data.quality_report)
+        .map(([key, v]) => key.replaceAll("_", " ") + ": " + v).join(" | ");
+    status.textContent = data.quality_report ? "Showing your file" : "Showing demo data";
+  } catch (e) {
+    status.textContent = "Error: " + (e.message || "could not load");
+  }
+}
+
+document.getElementById("form").addEventListener("submit", e => {
+  e.preventDefault();
+  load("/api/upload", {method: "POST", body: new FormData(e.target)});
+});
+load("/api/kpis");
+</script>
+</body>
+</html>
